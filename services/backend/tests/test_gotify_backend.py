@@ -113,7 +113,7 @@ async def test_send_uses_db_config_without_restart(monkeypatch):
         await backend.send({"id": "1", "severity": "critical", "signature": "x"})
     args, kwargs = mock_client.post.call_args
     assert args[0] == "http://new-gotify.local/message"
-    assert kwargs["params"] == {"token": "newtok"}
+    assert kwargs["headers"] == {"X-Gotify-Key": "newtok"}
 
 
 @pytest.mark.asyncio
@@ -138,7 +138,7 @@ async def test_health_alert_uses_separate_health_token_from_db(monkeypatch):
     mock_client = _mock_post_ok()
     with patch("app.backends.gotify.httpx.AsyncClient", return_value=mock_client):
         await backend.send_health_alert("db", "TimescaleDB", ok=False)
-    assert mock_client.post.call_args.kwargs["params"] == {"token": "healthtok"}
+    assert mock_client.post.call_args.kwargs["headers"] == {"X-Gotify-Key": "healthtok"}
 
 
 @pytest.mark.asyncio
@@ -149,7 +149,7 @@ async def test_health_alert_falls_back_to_alert_token(monkeypatch):
     mock_client = _mock_post_ok()
     with patch("app.backends.gotify.httpx.AsyncClient", return_value=mock_client):
         await backend.send_health_alert("db", "TimescaleDB", ok=True)
-    assert mock_client.post.call_args.kwargs["params"] == {"token": "alerttok"}
+    assert mock_client.post.call_args.kwargs["headers"] == {"X-Gotify-Key": "alerttok"}
 
 
 # ── _build_payload ────────────────────────────────────────────────────────────
@@ -252,7 +252,7 @@ async def test_send_posts_when_enabled():
     mock_client.post.assert_awaited_once()
     call = mock_client.post.call_args
     assert call.args[0] == "http://gotify.local/message"
-    assert call.kwargs["params"] == {"token": "tok"}
+    assert call.kwargs["headers"] == {"X-Gotify-Key": "tok"}
 
 
 @pytest.mark.asyncio
@@ -314,7 +314,7 @@ async def test_send_health_alert_posts_with_health_token():
     with patch("app.backends.gotify.httpx.AsyncClient", return_value=mock_client):
         await backend.send_health_alert("db", "TimescaleDB", False)
     call = mock_client.post.call_args
-    assert call.kwargs["params"] == {"token": "healthtok"}
+    assert call.kwargs["headers"] == {"X-Gotify-Key": "healthtok"}
     payload = call.kwargs["json"]
     assert payload["priority"] == 10
     assert "TimescaleDB" in payload["message"]
@@ -327,7 +327,7 @@ async def test_send_health_alert_falls_back_to_main_token():
     with patch("app.backends.gotify.httpx.AsyncClient", return_value=mock_client):
         await backend.send_health_alert("redis", "Redis", True)
     call = mock_client.post.call_args
-    assert call.kwargs["params"] == {"token": "tok"}
+    assert call.kwargs["headers"] == {"X-Gotify-Key": "tok"}
     assert call.kwargs["json"]["priority"] == 5
 
 
@@ -607,7 +607,7 @@ async def test_gotify_test_endpoint_uses_db_config(monkeypatch):
             resp = await client.post("/api/settings/gotify/test")
     app.dependency_overrides = {}
     assert resp.status_code == 200
-    assert mock_client.post.call_args.kwargs["params"] == {"token": "dbtok"}
+    assert mock_client.post.call_args.kwargs["headers"] == {"X-Gotify-Key": "dbtok"}
 
 
 @pytest.mark.asyncio
@@ -620,3 +620,15 @@ async def test_gotify_test_endpoint_422_when_unconfigured(monkeypatch):
     app.dependency_overrides = {}
     assert resp.status_code == 422
 
+
+
+@pytest.mark.asyncio
+async def test_token_not_in_url_so_errors_do_not_leak_it():
+    """httpx error messages include the request URL; the token must not be in it."""
+    backend = GotifyBackend("http://g.local", "s3cret-token")
+    mock_client = _mock_post_ok()
+    with patch("app.backends.gotify.httpx.AsyncClient", return_value=mock_client):
+        await backend.send_test()
+    args, kwargs = mock_client.post.call_args
+    assert "s3cret-token" not in args[0]
+    assert "params" not in kwargs

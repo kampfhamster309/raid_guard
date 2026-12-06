@@ -179,7 +179,8 @@ class GotifyBackend:
 
     async def _post(self, url: str, token: str, payload: dict) -> None:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.post(f"{url}/message", params={"token": token}, json=payload)
+            # Header, not ?token=: a query param would leak into error messages and logs.
+            resp = await client.post(f"{url}/message", headers={"X-Gotify-Key": token}, json=payload)
             resp.raise_for_status()
         logger.debug("Gotify POST %s/message → HTTP %s", url, resp.status_code)
 
