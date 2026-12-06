@@ -9,11 +9,10 @@ services:
       FRITZ_PASSWORD: ${FRITZ_PASSWORD}
       FRITZ_IFACE_ID: ${FRITZ_IFACE_ID:-3-17}
     ports:
-      - "8080:8080"
+      - "${CAPTURE_AGENT_PORT:-8080}:8080"
     volumes:
       - pcap_pipe:/pcap
       - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
     networks:
       - raid_guard_net
     restart: unless-stopped
@@ -38,7 +37,6 @@ services:
       - suricata_rules:/var/lib/suricata/rules
       - suricata_config:/etc/suricata/custom
       - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
     networks:
       - raid_guard_net
     restart: unless-stopped
@@ -62,7 +60,6 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./services/db/init:/docker-entrypoint-initdb.d:ro
       - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
     networks:
       - raid_guard_net
     restart: unless-stopped
@@ -77,7 +74,6 @@ services:
     volumes:
       - redis_data:/data
       - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
     networks:
       - raid_guard_net
     restart: unless-stopped
@@ -123,7 +119,6 @@ services:
       - suricata_config:/suricata/config
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     networks:
@@ -147,7 +142,6 @@ services:
       - "${FRONTEND_PORT:-3000}:80"
     volumes:
       - /etc/localtime:/etc/localtime:ro
-      - /etc/timezone:/etc/timezone:ro
     networks:
       - raid_guard_net
     restart: unless-stopped
