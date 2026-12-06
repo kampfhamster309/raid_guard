@@ -71,7 +71,10 @@ function AlertsPage({
   const [shownSeverities, setShownSeverities] = useState<Severity[]>(["critical", "warning"]);
   const [searchText, setSearchText] = useState("");
   const [selectedAlert, setSelectedAlert] = useState<Alert | null>(null);
-  const [page, setPage] = useState<Page>("alerts");
+  // Deep links (?alert=<id>, from push notifications) need the Alerts tab, where the drawer lives.
+  const [page, setPage] = useState<Page>(() =>
+    new URLSearchParams(window.location.search).has("alert") ? "alerts" : "dashboard",
+  );
 
   const { filteredAlerts, loading, error, wsStatus, refresh } = useAlerts({
     severities: severityFilter === "all" ? shownSeverities : [severityFilter],
