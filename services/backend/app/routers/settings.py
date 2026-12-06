@@ -23,7 +23,7 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel
 
 from ..auth import require_admin, require_auth
-from ..backends.gotify import GotifyBackend
+from ..backends.gotify import GotifyBackend, get_gotify_config
 from ..backends.homeassistant import HomeAssistantBackend
 from ..dependencies import get_pool
 from .. import geoip
@@ -227,18 +227,31 @@ _GOTIFY_HEALTH_ALERTS_KEY = "gotify_health_alerts_enabled"
 
 class GotifySettingsResponse(BaseModel):
     enabled: bool
-    configured: bool  # True when GOTIFY_URL and GOTIFY_APP_TOKEN env vars are set
+    configured: bool  # True when a server URL and an alert app token are available (DB or env)
     health_alerts_enabled: bool
+    url: str = ""
+    # Tokens are secrets: only report whether one is set, never the value.
+    app_token_set: bool = False
+    health_app_token_set: bool = False  # a separate health token (else the alert token is used)
 
 
 class GotifySettingsRequest(BaseModel):
     enabled: bool | None = None
     health_alerts_enabled: bool | None = None
+    url: str | None = None  # "" clears the stored URL (falls back to GOTIFY_URL)
+    app_token: str | None = None  # None or "" keeps the stored token
+    health_app_token: str | None = None  # None or "" keeps the stored token
 
 
-def _gotify_configured() -> bool:
-    return bool(os.environ.get("GOTIFY_URL", "").strip()) and bool(
-        os.environ.get("GOTIFY_APP_TOKEN", "").strip()
+async def _gotify_response(pool, enabled: bool, health_enabled: bool) -> GotifySettingsResponse:
+    cfg = await get_gotify_config(pool)
+    return GotifySettingsResponse(
+        enabled=enabled,
+        configured=bool(cfg["url"] and cfg["app_token"]),
+        health_alerts_enabled=health_enabled,
+        url=cfg["url"],
+        app_token_set=bool(cfg["app_token"]),
+        health_app_token_set=bool(cfg["health_app_token"]),
     )
 
 
@@ -255,11 +268,7 @@ async def get_gotify_settings(
         health_row = await conn.fetchrow(
             "SELECT value FROM config WHERE key = $1", _GOTIFY_HEALTH_ALERTS_KEY
         )
-    return GotifySettingsResponse(
-        enabled=_row_to_bool(gotify_row),
-        configured=_gotify_configured(),
-        health_alerts_enabled=_row_to_bool(health_row),
-    )
+    return await _gotify_response(pool, _row_to_bool(gotify_row), _row_to_bool(health_row))
 
 
 @router.put("/gotify", response_model=GotifySettingsResponse)
@@ -268,8 +277,26 @@ async def set_gotify_settings(
     pool=Depends(get_pool),
     _=Depends(require_admin),
 ):
-    """Enable or disable Gotify push notifications at runtime. Both fields are optional."""
+    """Update Gotify toggles and/or server URL and app tokens. All fields are optional."""
+    updates: dict[str, str] = {}
+    if body.url is not None:
+        url = body.url.strip()
+        if url and not url.startswith(("http://", "https://")):
+            raise HTTPException(status_code=422, detail="Gotify URL must start with http:// or https://")
+        updates["gotify_url"] = url.rstrip("/")
+    if body.app_token:
+        updates["gotify_app_token"] = body.app_token.strip()
+    if body.health_app_token:
+        updates["gotify_health_app_token"] = body.health_app_token.strip()
+
     async with pool.acquire() as conn:
+        for key, value in updates.items():
+            await conn.execute(
+                "INSERT INTO config(key, value) VALUES($1, $2) "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                key,
+                value,
+            )
         if body.enabled is not None:
             await conn.execute(
                 "INSERT INTO config(key, value) VALUES($1, $2) "
@@ -292,11 +319,7 @@ async def set_gotify_settings(
         )
     final_enabled = body.enabled if body.enabled is not None else _row_to_bool(gotify_row)
     final_health = body.health_alerts_enabled if body.health_alerts_enabled is not None else _row_to_bool(health_row)
-    return GotifySettingsResponse(
-        enabled=final_enabled,
-        configured=_gotify_configured(),
-        health_alerts_enabled=final_health,
-    )
+    return await _gotify_response(pool, final_enabled, final_health)
 
 
 @router.post("/gotify/test", status_code=200)
@@ -305,12 +328,11 @@ async def test_gotify_send(
     _=Depends(require_admin),
 ):
     """Send a synthetic test notification to the configured Gotify server."""
-    url = os.environ.get("GOTIFY_URL", "").strip()
-    token = os.environ.get("GOTIFY_APP_TOKEN", "").strip()
-    if not url or not token:
-        raise HTTPException(status_code=422, detail="GOTIFY_URL and GOTIFY_APP_TOKEN are not configured")
+    cfg = await get_gotify_config(pool)
+    if not cfg["url"] or not cfg["app_token"]:
+        raise HTTPException(status_code=422, detail="Gotify server URL and app token are not configured")
     dashboard_url = os.environ.get("DASHBOARD_URL", "").strip()
-    backend = GotifyBackend(url, token, dashboard_url=dashboard_url)
+    backend = GotifyBackend(cfg["url"], cfg["app_token"], dashboard_url=dashboard_url)
     try:
         await backend.send_test()
     except Exception as exc:

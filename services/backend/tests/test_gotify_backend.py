@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from httpx import AsyncClient, ASGITransport
 
-from app.backends.gotify import GotifyBackend
+from app.backends.gotify import GotifyBackend, get_gotify_config
 from app.main import app
 
 
@@ -39,48 +39,117 @@ def _mock_post_ok():
 # ── from_env ──────────────────────────────────────────────────────────────────
 
 
-def test_from_env_returns_none_when_nothing_set(monkeypatch):
-    monkeypatch.delenv("GOTIFY_URL", raising=False)
-    monkeypatch.delenv("GOTIFY_APP_TOKEN", raising=False)
-    monkeypatch.delenv("GOTIFY_HEALTH_APP_TOKEN", raising=False)
-    assert GotifyBackend.from_env() is None
+def _clear_gotify_env(monkeypatch):
+    for var in ("GOTIFY_URL", "GOTIFY_APP_TOKEN", "GOTIFY_HEALTH_APP_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
 
 
-def test_from_env_returns_none_when_url_missing(monkeypatch):
-    monkeypatch.delenv("GOTIFY_URL", raising=False)
-    monkeypatch.setenv("GOTIFY_APP_TOKEN", "tok123")
-    assert GotifyBackend.from_env() is None
-
-
-def test_from_env_returns_none_when_no_token(monkeypatch):
-    monkeypatch.setenv("GOTIFY_URL", "http://gotify.local")
-    monkeypatch.delenv("GOTIFY_APP_TOKEN", raising=False)
-    monkeypatch.delenv("GOTIFY_HEALTH_APP_TOKEN", raising=False)
-    assert GotifyBackend.from_env() is None
-
-
-def test_from_env_returns_backend_when_url_and_token_set(monkeypatch):
-    monkeypatch.setenv("GOTIFY_URL", "http://gotify.local")
-    monkeypatch.setenv("GOTIFY_APP_TOKEN", "tok123")
+def test_from_env_always_returns_backend_even_when_unconfigured(monkeypatch):
+    """Gotify can be configured from the dashboard later, so the backend must
+    exist in the notification router even with no env vars set."""
+    _clear_gotify_env(monkeypatch)
     backend = GotifyBackend.from_env()
     assert backend is not None
     assert backend.name == "gotify"
 
 
-def test_from_env_returns_backend_when_only_health_token_set(monkeypatch):
-    monkeypatch.setenv("GOTIFY_URL", "http://gotify.local")
-    monkeypatch.delenv("GOTIFY_APP_TOKEN", raising=False)
-    monkeypatch.setenv("GOTIFY_HEALTH_APP_TOKEN", "healthtok")
-    backend = GotifyBackend.from_env()
-    assert backend is not None
-
-
 def test_from_env_reads_dashboard_url(monkeypatch):
-    monkeypatch.setenv("GOTIFY_URL", "http://gotify.local")
-    monkeypatch.setenv("GOTIFY_APP_TOKEN", "tok123")
     monkeypatch.setenv("DASHBOARD_URL", "http://192.168.1.5:3000")
     backend = GotifyBackend.from_env()
     assert backend._dashboard_url == "http://192.168.1.5:3000"
+
+
+# ── get_gotify_config / runtime resolution ───────────────────────────────────
+
+
+def _make_config_pool(rows: dict[str, str], flag_value=None):
+    """Pool whose config table holds *rows*; flag lookups return *flag_value*."""
+    conn = AsyncMock()
+    conn.fetch = AsyncMock(return_value=[{"key": k, "value": v} for k, v in rows.items()])
+    conn.fetchrow = AsyncMock(return_value=None if flag_value is None else {"value": flag_value})
+    conn.execute = AsyncMock()
+    pool = MagicMock()
+    pool.acquire.return_value.__aenter__ = AsyncMock(return_value=conn)
+    pool.acquire.return_value.__aexit__ = AsyncMock(return_value=False)
+    return pool, conn
+
+
+@pytest.mark.asyncio
+async def test_config_db_values_win_over_env(monkeypatch):
+    monkeypatch.setenv("GOTIFY_URL", "http://env.local")
+    monkeypatch.setenv("GOTIFY_APP_TOKEN", "envtok")
+    pool, _ = _make_config_pool({"gotify_url": "http://db.local", "gotify_app_token": "dbtok"})
+    cfg = await get_gotify_config(pool)
+    assert cfg == {"url": "http://db.local", "app_token": "dbtok", "health_app_token": ""}
+
+
+@pytest.mark.asyncio
+async def test_config_falls_back_to_env_per_field(monkeypatch):
+    monkeypatch.setenv("GOTIFY_URL", "http://env.local")
+    monkeypatch.setenv("GOTIFY_APP_TOKEN", "envtok")
+    pool, _ = _make_config_pool({"gotify_url": "", "gotify_health_app_token": "dbhealth"})
+    cfg = await get_gotify_config(pool)
+    assert cfg == {"url": "http://env.local", "app_token": "envtok", "health_app_token": "dbhealth"}
+
+
+@pytest.mark.asyncio
+async def test_config_falls_back_to_env_when_db_down(monkeypatch):
+    monkeypatch.setenv("GOTIFY_URL", "http://env.local")
+    monkeypatch.setenv("GOTIFY_APP_TOKEN", "envtok")
+    pool = MagicMock()
+    pool.acquire.side_effect = Exception("db down")
+    cfg = await get_gotify_config(pool)
+    assert cfg["url"] == "http://env.local" and cfg["app_token"] == "envtok"
+
+
+@pytest.mark.asyncio
+async def test_send_uses_db_config_without_restart(monkeypatch):
+    """A token changed in the dashboard is used on the very next alert."""
+    _clear_gotify_env(monkeypatch)
+    pool, _ = _make_config_pool({"gotify_url": "http://new-gotify.local/", "gotify_app_token": "newtok"})
+    backend = GotifyBackend.from_env(pool)
+    mock_client = _mock_post_ok()
+    with patch("app.backends.gotify.httpx.AsyncClient", return_value=mock_client):
+        await backend.send({"id": "1", "severity": "critical", "signature": "x"})
+    args, kwargs = mock_client.post.call_args
+    assert args[0] == "http://new-gotify.local/message"
+    assert kwargs["params"] == {"token": "newtok"}
+
+
+@pytest.mark.asyncio
+async def test_send_skips_when_unconfigured(monkeypatch):
+    _clear_gotify_env(monkeypatch)
+    pool, _ = _make_config_pool({})
+    backend = GotifyBackend.from_env(pool)
+    with patch("app.backends.gotify.httpx.AsyncClient") as client_cls:
+        await backend.send({"id": "1", "severity": "critical"})
+    client_cls.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_health_alert_uses_separate_health_token_from_db(monkeypatch):
+    _clear_gotify_env(monkeypatch)
+    pool, _ = _make_config_pool({
+        "gotify_url": "http://g.local",
+        "gotify_app_token": "alerttok",
+        "gotify_health_app_token": "healthtok",
+    })
+    backend = GotifyBackend.from_env(pool)
+    mock_client = _mock_post_ok()
+    with patch("app.backends.gotify.httpx.AsyncClient", return_value=mock_client):
+        await backend.send_health_alert("db", "TimescaleDB", ok=False)
+    assert mock_client.post.call_args.kwargs["params"] == {"token": "healthtok"}
+
+
+@pytest.mark.asyncio
+async def test_health_alert_falls_back_to_alert_token(monkeypatch):
+    _clear_gotify_env(monkeypatch)
+    pool, _ = _make_config_pool({"gotify_url": "http://g.local", "gotify_app_token": "alerttok"})
+    backend = GotifyBackend.from_env(pool)
+    mock_client = _mock_post_ok()
+    with patch("app.backends.gotify.httpx.AsyncClient", return_value=mock_client):
+        await backend.send_health_alert("db", "TimescaleDB", ok=True)
+    assert mock_client.post.call_args.kwargs["params"] == {"token": "alerttok"}
 
 
 # ── _build_payload ────────────────────────────────────────────────────────────
@@ -451,3 +520,103 @@ async def test_gotify_test_returns_502_on_delivery_failure(monkeypatch):
     app.dependency_overrides = {}
     assert resp.status_code == 502
     assert "Connection refused" in resp.json()["detail"]
+
+
+# ── Configuring server URL / tokens via the dashboard ────────────────────────
+
+
+def _override(pool):
+    from app.auth import require_admin, require_auth
+    from app.dependencies import get_pool
+    app.dependency_overrides[get_pool] = lambda: pool
+    app.dependency_overrides[require_auth] = lambda: "admin"
+    app.dependency_overrides[require_admin] = lambda: "admin"
+
+
+def _stored(conn) -> dict:
+    """key → value of every config upsert the endpoint executed."""
+    return {c.args[1]: c.args[2] for c in conn.execute.call_args_list}
+
+
+@pytest.mark.asyncio
+async def test_put_gotify_stores_url_and_tokens(monkeypatch):
+    _clear_gotify_env(monkeypatch)
+    pool, conn = _make_config_pool({})
+    _override(pool)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.put("/api/settings/gotify", json={
+            "url": " http://192.168.178.97:8070/ ",
+            "app_token": "Anewtoken",
+            "health_app_token": "Hnewtoken",
+        })
+    app.dependency_overrides = {}
+    assert resp.status_code == 200
+    stored = _stored(conn)
+    assert stored["gotify_url"] == "http://192.168.178.97:8070"
+    assert stored["gotify_app_token"] == "Anewtoken"
+    assert stored["gotify_health_app_token"] == "Hnewtoken"
+
+
+@pytest.mark.asyncio
+async def test_put_gotify_empty_token_keeps_existing(monkeypatch):
+    _clear_gotify_env(monkeypatch)
+    pool, conn = _make_config_pool({"gotify_url": "http://g.local", "gotify_app_token": "keepme"})
+    _override(pool)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.put("/api/settings/gotify", json={"url": "http://g.local", "app_token": ""})
+    app.dependency_overrides = {}
+    assert "gotify_app_token" not in _stored(conn)
+    assert resp.json()["app_token_set"] is True
+
+
+@pytest.mark.asyncio
+async def test_put_gotify_rejects_url_without_scheme(monkeypatch):
+    pool, conn = _make_config_pool({})
+    _override(pool)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.put("/api/settings/gotify", json={"url": "192.168.178.97:8070"})
+    app.dependency_overrides = {}
+    assert resp.status_code == 422
+    conn.execute.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_gotify_never_returns_tokens(monkeypatch):
+    _clear_gotify_env(monkeypatch)
+    pool, _ = _make_config_pool({"gotify_url": "http://g.local", "gotify_app_token": "s3cret"})
+    _override(pool)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get("/api/settings/gotify")
+    app.dependency_overrides = {}
+    data = resp.json()
+    assert "s3cret" not in resp.text
+    assert data["url"] == "http://g.local"
+    assert data["configured"] is True
+    assert data["app_token_set"] is True
+    assert data["health_app_token_set"] is False
+
+
+@pytest.mark.asyncio
+async def test_gotify_test_endpoint_uses_db_config(monkeypatch):
+    _clear_gotify_env(monkeypatch)
+    pool, _ = _make_config_pool({"gotify_url": "http://g.local", "gotify_app_token": "dbtok"})
+    _override(pool)
+    mock_client = _mock_post_ok()
+    with patch("app.backends.gotify.httpx.AsyncClient", return_value=mock_client):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post("/api/settings/gotify/test")
+    app.dependency_overrides = {}
+    assert resp.status_code == 200
+    assert mock_client.post.call_args.kwargs["params"] == {"token": "dbtok"}
+
+
+@pytest.mark.asyncio
+async def test_gotify_test_endpoint_422_when_unconfigured(monkeypatch):
+    _clear_gotify_env(monkeypatch)
+    pool, _ = _make_config_pool({})
+    _override(pool)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/api/settings/gotify/test")
+    app.dependency_overrides = {}
+    assert resp.status_code == 422
+

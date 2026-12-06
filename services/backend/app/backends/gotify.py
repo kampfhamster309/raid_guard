@@ -2,8 +2,11 @@
 Gotify notification backend.
 
 Sends push notifications to a self-hosted Gotify server (https://gotify.net)
-for qualifying alerts and for pipeline health transitions. Configured via
-``GOTIFY_URL`` and an application token created in the Gotify web UI.
+for qualifying alerts and for pipeline health transitions. Server URL and
+application tokens (created in the Gotify web UI) are set in Config →
+Notifications and stored in the ``config`` table; ``GOTIFY_URL`` /
+``GOTIFY_APP_TOKEN`` / ``GOTIFY_HEALTH_APP_TOKEN`` are the fallback. They are
+read on every send, so changes apply without a restart.
 
 Unlike the Home Assistant backend (a single "message" string plugged into an
 HA automation), Gotify renders Markdown natively, so messages here carry the
@@ -45,14 +48,41 @@ _PRIORITY_BY_SEVERITY = {"info": 2, "warning": 5, "critical": 10}
 _PRIORITY_HEALTH_RECOVERED = 5
 _PRIORITY_HEALTH_UNHEALTHY = 10
 
+# config table key → (result field, env-var fallback)
+_CONFIG_KEYS = {
+    "gotify_url": ("url", "GOTIFY_URL"),
+    "gotify_app_token": ("app_token", "GOTIFY_APP_TOKEN"),
+    "gotify_health_app_token": ("health_app_token", "GOTIFY_HEALTH_APP_TOKEN"),
+}
+
+
+async def get_gotify_config(pool) -> dict:
+    """Return ``{url, app_token, health_app_token}``: DB value, else env var, else ""."""
+    result = {field: "" for field, _ in _CONFIG_KEYS.values()}
+    if pool is not None:
+        try:
+            async with pool.acquire() as conn:
+                rows = await conn.fetch(
+                    "SELECT key, value FROM config WHERE key = ANY($1::text[])",
+                    list(_CONFIG_KEYS),
+                )
+            for row in rows:
+                result[_CONFIG_KEYS[row["key"]][0]] = (row["value"] or "").strip()
+        except Exception as exc:
+            logger.debug("Gotify config DB read failed, using env vars: %s", exc)
+    for field, env in _CONFIG_KEYS.values():
+        if not result[field]:
+            result[field] = os.environ.get(env, "").strip()
+    return result
+
 
 class GotifyBackend:
     name = "gotify"
 
     def __init__(
         self,
-        base_url: str,
-        app_token: str,
+        base_url: str = "",
+        app_token: str = "",
         pool=None,
         dashboard_url: str = "",
         health_app_token: str = "",
@@ -64,15 +94,22 @@ class GotifyBackend:
         self._health_token = health_app_token or app_token
 
     @classmethod
-    def from_env(cls, pool=None) -> "GotifyBackend | None":
-        """Return an instance if ``GOTIFY_URL`` and an app token are set, else ``None``."""
-        url = os.environ.get("GOTIFY_URL", "").strip()
-        token = os.environ.get("GOTIFY_APP_TOKEN", "").strip()
-        health_token = os.environ.get("GOTIFY_HEALTH_APP_TOKEN", "").strip()
-        if not url or not (token or health_token):
-            return None
+    def from_env(cls, pool=None) -> "GotifyBackend":
+        """Always return an instance: URL/tokens are resolved from DB/env per send,
+        so Gotify can be configured later from the dashboard without a restart."""
         dashboard_url = os.environ.get("DASHBOARD_URL", "").strip()
-        return cls(url, token, pool=pool, dashboard_url=dashboard_url, health_app_token=health_token)
+        return cls(pool=pool, dashboard_url=dashboard_url)
+
+    async def _resolve(self) -> tuple[str, str, str]:
+        """Return ``(url, alert_token, health_token)``; explicit constructor args win."""
+        if self._url:
+            return self._url, self._token, self._health_token
+        cfg = await get_gotify_config(self._pool)
+        return (
+            cfg["url"].rstrip("/"),
+            cfg["app_token"],
+            cfg["health_app_token"] or cfg["app_token"],
+        )
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -140,27 +177,33 @@ class GotifyBackend:
             "extras": {"client::display": {"contentType": "text/markdown"}},
         }
 
-    async def _post(self, token: str, payload: dict) -> None:
+    async def _post(self, url: str, token: str, payload: dict) -> None:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.post(f"{self._url}/message", params={"token": token}, json=payload)
+            resp = await client.post(f"{url}/message", params={"token": token}, json=payload)
             resp.raise_for_status()
-        logger.debug("Gotify POST %s/message → HTTP %s", self._url, resp.status_code)
+        logger.debug("Gotify POST %s/message → HTTP %s", url, resp.status_code)
 
     # ── Public interface ──────────────────────────────────────────────────────
 
     async def send(self, alert: dict) -> None:
         """Dispatch one alert. Silently skips if no alert token or Gotify is disabled."""
-        if not self._token:
-            logger.debug("Gotify alert token not configured; skipping alert %s", alert.get("id"))
+        url, token, _ = await self._resolve()
+        if not url or not token:
+            logger.debug("Gotify not configured; skipping alert %s", alert.get("id"))
             return
         if not await config_flag(self._pool, _GOTIFY_ENABLED_KEY):
             logger.debug("Gotify notifications disabled; skipping alert %s", alert.get("id"))
             return
-        await self._post(self._token, self._build_payload(alert))
+        await self._post(url, token, self._build_payload(alert))
         logger.debug("Gotify delivered alert %s", alert.get("id"))
 
     async def send_test(self) -> None:
-        """Send a synthetic test notification, bypassing the enabled flag."""
+        """Send a synthetic test notification, bypassing the enabled flag.
+
+        Raises ``ValueError`` if no server URL / alert token is configured."""
+        url, token, _ = await self._resolve()
+        if not url or not token:
+            raise ValueError("Gotify server URL and app token are not configured")
         test_alert = {
             "id": "00000000-0000-0000-0000-000000000000",
             "severity": "info",
@@ -177,18 +220,19 @@ class GotifyBackend:
                 "recommended_action": "None — this confirms your Gotify connection works.",
             },
         }
-        await self._post(self._token, self._build_payload(test_alert))
+        await self._post(url, token, self._build_payload(test_alert))
         logger.info("Gotify test notification sent successfully")
 
     async def send_health_alert(self, component: str, component_label: str, ok: bool) -> None:
         """Dispatch one health transition. Swallows errors — health pings must not crash the watcher."""
-        if not self._health_token:
-            return
-        if not await config_flag(self._pool, _GOTIFY_HEALTH_ALERTS_KEY):
-            logger.debug("Gotify health alerts disabled; skipping %s", component)
-            return
         try:
-            await self._post(self._health_token, self._build_health_payload(component, component_label, ok))
+            url, _, health_token = await self._resolve()
+            if not url or not health_token:
+                return
+            if not await config_flag(self._pool, _GOTIFY_HEALTH_ALERTS_KEY):
+                logger.debug("Gotify health alerts disabled; skipping %s", component)
+                return
+            await self._post(url, health_token, self._build_health_payload(component, component_label, ok))
             logger.info("Gotify health notification sent: %s ok=%s", component, ok)
         except Exception as exc:
             logger.warning("Gotify health notification failed for %s: %s", component, exc)

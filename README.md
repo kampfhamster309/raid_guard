@@ -147,8 +147,8 @@ curl -H "Authorization: Bearer <jwt>" http://localhost:8000/api/alerts
 | `GET` | `/api/settings/ha` | Get HA integration state (`{"enabled": bool, "configured": bool}`) |
 | `PUT` | `/api/settings/ha` | Enable or disable HA push notifications (body: `{"enabled": bool}`) |
 | `POST` | `/api/settings/ha/test` | Send a synthetic test notification to the configured HA webhook |
-| `GET` | `/api/settings/gotify` | Get Gotify integration state (`{"enabled": bool, "configured": bool}`) |
-| `PUT` | `/api/settings/gotify` | Enable or disable Gotify push notifications (body: `{"enabled": bool}`) |
+| `GET` | `/api/settings/gotify` | Gotify state: `enabled`, `health_alerts_enabled`, `configured`, server `url`, `app_token_set` / `health_app_token_set` (tokens are never returned) |
+| `PUT` | `/api/settings/gotify` | Update toggles and/or `url`, `app_token`, `health_app_token` (all optional; an empty token keeps the stored one) |
 | `POST` | `/api/settings/gotify/test` | Send a synthetic test notification to the configured Gotify server |
 | `GET` | `/api/settings/llm` | Get LM Studio configuration (URL, model, timeout, max tokens, temperature) |
 | `PUT` | `/api/settings/llm` | Persist LM Studio configuration to the config table |
@@ -253,9 +253,9 @@ notes for non-LM-Studio OpenAI-compatible servers:
 | `PIHOLE_HOST` / `PIHOLE_PASSWORD` | — | Pi-hole v6 address and API password |
 | `HA_WEBHOOK_URL` | — | Home Assistant webhook URL for IDS alert notifications (leave unset to disable HA push) |
 | `HA_HEALTH_WEBHOOK_URL` | — | Separate webhook for pipeline health alerts; falls back to `HA_WEBHOOK_URL` if not set |
-| `GOTIFY_URL` | — | Base URL of a self-hosted Gotify server |
-| `GOTIFY_APP_TOKEN` | — | Gotify application token for IDS alert notifications (leave unset to disable Gotify push) |
-| `GOTIFY_HEALTH_APP_TOKEN` | — | Separate Gotify app token for pipeline health alerts; falls back to `GOTIFY_APP_TOKEN` if not set |
+| `GOTIFY_URL` | — | Base URL of a self-hosted Gotify server (fallback; normally set in Config → Notifications) |
+| `GOTIFY_APP_TOKEN` | — | Gotify application token for IDS alert notifications (fallback; normally set in Config → Notifications) |
+| `GOTIFY_HEALTH_APP_TOKEN` | — | Separate Gotify app token for pipeline health alerts; falls back to the alert token (fallback; normally set in Config → Notifications) |
 | `DASHBOARD_URL` | — | Public URL of the raid_guard dashboard — used to generate deep links in push notifications (e.g. `http://unraid:3000`) |
 | `VAPID_PRIVATE_KEY` | — | VAPID private key (base64url) — generate with `py_vapid` (see `.env.example`) |
 | `VAPID_PUBLIC_KEY` | — | VAPID public key (base64url) — served to browsers for push subscription |
@@ -396,19 +396,17 @@ In the Gotify web UI, go to **Apps → Create Application**, give it a name
 
 ### 2 — Configure raid_guard
 
-Set the following in your `.env`:
+In the dashboard, go to **Config → Notifications → Gotify** and enter the
+**Server URL** (e.g. `http://<gotify-host>:8070`) and the **App token**. An
+optional second **Health app token** sends pipeline health alerts to a
+separate Gotify app. Click **Save**; it takes effect on the next notification,
+without a restart. Tokens are stored in the database and never shown again;
+leave a token field blank to keep the stored one.
 
-```bash
-GOTIFY_URL=http://<gotify-host>:8080
-GOTIFY_APP_TOKEN=<application token>
-DASHBOARD_URL=http://<unraid-host>:3000
-```
-
-Rebuild and redeploy the backend, or just restart the backend container:
-
-```bash
-docker compose restart backend
-```
+`GOTIFY_URL` / `GOTIFY_APP_TOKEN` / `GOTIFY_HEALTH_APP_TOKEN` in `.env` still
+work as a fallback for any field not set in the dashboard. Set
+`DASHBOARD_URL=http://<unraid-host>:3000` in `.env` so notifications link back
+to the alert.
 
 ### 3 — Set push threshold and verify
 

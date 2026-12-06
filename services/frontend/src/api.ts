@@ -200,7 +200,14 @@ export async function fetchGotifySettings(): Promise<GotifySettings> {
 }
 
 export async function updateGotifySettings(
-  params: { enabled?: boolean; health_alerts_enabled?: boolean }
+  params: {
+    enabled?: boolean;
+    health_alerts_enabled?: boolean;
+    url?: string;
+    /** Empty string keeps the stored token. */
+    app_token?: string;
+    health_app_token?: string;
+  }
 ): Promise<GotifySettings> {
   const res = await authFetch("/api/settings/gotify", {
     method: "PUT",

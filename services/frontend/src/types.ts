@@ -68,6 +68,10 @@ export interface GotifySettings {
   enabled: boolean;
   configured: boolean;
   health_alerts_enabled: boolean;
+  url: string;
+  /** Tokens are never returned — only whether one is stored. */
+  app_token_set: boolean;
+  health_app_token_set: boolean;
 }
 
 export interface LlmSettings {

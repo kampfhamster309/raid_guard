@@ -423,10 +423,16 @@ export function ConfigPage({ currentUser }: { currentUser: User }) {
   const [gotifyLoading, setGotifyLoading] = useState(true);
   const [gotifyTestStatus, setGotifyTestStatus] = useState<TestStatus>("idle");
   const [gotifyTestMessage, setGotifyTestMessage] = useState<string | null>(null);
+  const [gotifyDraft, setGotifyDraft] = useState({ url: "", appToken: "", healthAppToken: "" });
+  const [gotifySaveStatus, setGotifySaveStatus] = useState<"idle" | "saving" | "success" | "error">("idle");
+  const [gotifySaveMessage, setGotifySaveMessage] = useState<string | null>(null);
 
   useEffect(() => {
     fetchGotifySettings()
-      .then(setGotifySettings)
+      .then((s) => {
+        setGotifySettings(s);
+        setGotifyDraft({ url: s.url, appToken: "", healthAppToken: "" });
+      })
       .catch(() => {})
       .finally(() => setGotifyLoading(false));
   }, []);
@@ -546,6 +552,25 @@ export function ConfigPage({ currentUser }: { currentUser: User }) {
       setGotifySettings(updated);
     } catch {
       // leave state unchanged on error
+    }
+  };
+
+  const saveGotify = async () => {
+    setGotifySaveStatus("saving");
+    setGotifySaveMessage(null);
+    try {
+      const updated = await updateGotifySettings({
+        url: gotifyDraft.url,
+        app_token: gotifyDraft.appToken,
+        health_app_token: gotifyDraft.healthAppToken,
+      });
+      setGotifySettings(updated);
+      setGotifyDraft({ url: updated.url, appToken: "", healthAppToken: "" });
+      setGotifySaveStatus("success");
+      setGotifySaveMessage("Gotify settings saved.");
+    } catch (e) {
+      setGotifySaveStatus("error");
+      setGotifySaveMessage(e instanceof Error ? e.message : "Save failed");
     }
   };
 
@@ -908,7 +933,7 @@ export function ConfigPage({ currentUser }: { currentUser: User }) {
                       ? "Loading…"
                       : gotifySettings?.configured
                       ? "Server configured — push alerts to your Gotify apps."
-                      : "GOTIFY_URL / GOTIFY_APP_TOKEN not set. Configure them in your .env to enable."}
+                      : "Not configured — enter your Gotify server URL and an app token below."}
                   </p>
                 </div>
                 <div className="flex items-center gap-3 flex-shrink-0">
@@ -943,6 +968,68 @@ export function ConfigPage({ currentUser }: { currentUser: User }) {
                   </button>
                 </div>
               </div>
+
+              {/* Server URL + app tokens */}
+              {!gotifyLoading && gotifySettings && (
+                <div className="mt-3 pt-3 border-t border-slate-700/50 space-y-3">
+                  <div>
+                    <label htmlFor="gotify-url" className="block text-xs text-slate-400 mb-1">Server URL</label>
+                    <input
+                      id="gotify-url"
+                      type="text"
+                      value={gotifyDraft.url}
+                      onChange={(e) => setGotifyDraft({ ...gotifyDraft, url: e.target.value })}
+                      placeholder="http://192.168.178.97:8070"
+                      disabled={!isAdmin}
+                      className="w-full bg-slate-800 border border-slate-600 rounded px-3 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="gotify-app-token" className="block text-xs text-slate-400 mb-1">App token (alerts)</label>
+                      <input
+                        id="gotify-app-token"
+                        type="password"
+                        autoComplete="off"
+                        value={gotifyDraft.appToken}
+                        onChange={(e) => setGotifyDraft({ ...gotifyDraft, appToken: e.target.value })}
+                        placeholder={gotifySettings.app_token_set ? "leave blank to keep existing" : "enter app token"}
+                        disabled={!isAdmin}
+                        className="w-full bg-slate-800 border border-slate-600 rounded px-3 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="gotify-health-token" className="block text-xs text-slate-400 mb-1">Health app token (optional)</label>
+                      <input
+                        id="gotify-health-token"
+                        type="password"
+                        autoComplete="off"
+                        value={gotifyDraft.healthAppToken}
+                        onChange={(e) => setGotifyDraft({ ...gotifyDraft, healthAppToken: e.target.value })}
+                        placeholder={gotifySettings.health_app_token_set ? "leave blank to keep existing" : "uses the alerts token"}
+                        disabled={!isAdmin}
+                        className="w-full bg-slate-800 border border-slate-600 rounded px-3 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+                      />
+                    </div>
+                  </div>
+                  {isAdmin && (
+                    <div className="flex items-center gap-3">
+                      <button
+                        onClick={() => void saveGotify()}
+                        disabled={gotifySaveStatus === "saving"}
+                        className="px-4 py-2 rounded text-sm font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-white"
+                      >
+                        {gotifySaveStatus === "saving" ? "Saving…" : "Save"}
+                      </button>
+                      {gotifySaveMessage && (
+                        <span className={`text-xs ${gotifySaveStatus === "success" ? "text-emerald-400" : "text-red-400"}`}>
+                          {gotifySaveMessage}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Health alerts sub-row */}
               {gotifySettings?.configured && (

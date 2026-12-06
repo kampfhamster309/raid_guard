@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { vi, describe, it, expect, beforeEach } from "vitest";
 import { ConfigPage } from "../components/ConfigPage";
 import * as api from "../api";
@@ -17,8 +17,14 @@ const CATEGORIES = [
 const HA_CONFIGURED: api.HaSettings = { enabled: true, configured: true, health_alerts_enabled: true };
 const HA_NOT_CONFIGURED: api.HaSettings = { enabled: false, configured: false, health_alerts_enabled: true };
 
-const GOTIFY_CONFIGURED: api.GotifySettings = { enabled: true, configured: true, health_alerts_enabled: true };
-const GOTIFY_NOT_CONFIGURED: api.GotifySettings = { enabled: false, configured: false, health_alerts_enabled: true };
+const GOTIFY_CONFIGURED: api.GotifySettings = {
+  enabled: true, configured: true, health_alerts_enabled: true,
+  url: "http://192.168.178.97:8070", app_token_set: true, health_app_token_set: false,
+};
+const GOTIFY_NOT_CONFIGURED: api.GotifySettings = {
+  enabled: false, configured: false, health_alerts_enabled: true,
+  url: "", app_token_set: false, health_app_token_set: false,
+};
 
 const LLM_SETTINGS = { url: "http://lmstudio:1234/v1", model: "gemma-4-27b", timeout: 90, max_tokens: 512, temperature: 0 };
 
@@ -30,7 +36,7 @@ beforeEach(() => {
   vi.mocked(api.updateHaSettings).mockResolvedValue({ enabled: false, configured: true, health_alerts_enabled: true });
   vi.mocked(api.testHaSend).mockResolvedValue(undefined);
   vi.mocked(api.fetchGotifySettings).mockResolvedValue(GOTIFY_NOT_CONFIGURED);
-  vi.mocked(api.updateGotifySettings).mockResolvedValue({ enabled: false, configured: true, health_alerts_enabled: true });
+  vi.mocked(api.updateGotifySettings).mockResolvedValue({ ...GOTIFY_CONFIGURED, enabled: false });
   vi.mocked(api.testGotifySend).mockResolvedValue(undefined);
   vi.mocked(api.fetchLlmSettings).mockResolvedValue(LLM_SETTINGS);
   vi.mocked(api.updateLlmSettings).mockResolvedValue(LLM_SETTINGS);
@@ -427,5 +433,52 @@ describe("ConfigPage — Gotify", () => {
     fireEvent.click(screen.getByRole("button", { name: /^send test$/i }));
 
     await screen.findByText("Connection refused");
+  });
+
+  function gotifyForm() {
+    return within(screen.getByLabelText(/server url/i).closest(".space-y-3") as HTMLElement);
+  }
+
+  it("shows the stored server URL and never pre-fills tokens", async () => {
+    render(<ConfigPage currentUser={ADMIN_USER} />);
+    const url = await screen.findByLabelText(/server url/i);
+    expect(url).toHaveValue("http://192.168.178.97:8070");
+    const token = screen.getByLabelText(/app token \(alerts\)/i);
+    expect(token).toHaveValue("");
+    expect(token).toHaveAttribute("type", "password");
+    expect(token).toHaveAttribute("placeholder", "leave blank to keep existing");
+  });
+
+  it("saves URL and new app token, then clears the token field", async () => {
+    render(<ConfigPage currentUser={ADMIN_USER} />);
+    const url = await screen.findByLabelText(/server url/i);
+    fireEvent.change(url, { target: { value: "http://gotify.new:8070" } });
+    fireEvent.change(screen.getByLabelText(/app token \(alerts\)/i), { target: { value: "AnewTok" } });
+    fireEvent.click(gotifyForm().getByRole("button", { name: /^save$/i }));
+
+    await waitFor(() => {
+      expect(api.updateGotifySettings).toHaveBeenCalledWith({
+        url: "http://gotify.new:8070",
+        app_token: "AnewTok",
+        health_app_token: "",
+      });
+    });
+    await screen.findByText("Gotify settings saved.");
+    expect(screen.getByLabelText(/app token \(alerts\)/i)).toHaveValue("");
+  });
+
+  it("lets you configure Gotify from scratch when nothing is set", async () => {
+    vi.mocked(api.fetchGotifySettings).mockResolvedValue(GOTIFY_NOT_CONFIGURED);
+    render(<ConfigPage currentUser={ADMIN_USER} />);
+    await screen.findByText(/enter your gotify server url and an app token/i);
+    expect(screen.getByLabelText(/app token \(alerts\)/i)).toHaveAttribute("placeholder", "enter app token");
+  });
+
+  it("shows the error when saving fails", async () => {
+    vi.mocked(api.updateGotifySettings).mockRejectedValueOnce(new Error("Gotify URL must start with http:// or https://"));
+    render(<ConfigPage currentUser={ADMIN_USER} />);
+    await screen.findByLabelText(/server url/i);
+    fireEvent.click(gotifyForm().getByRole("button", { name: /^save$/i }));
+    await screen.findByText(/must start with http/i);
   });
 });
