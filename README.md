@@ -168,6 +168,7 @@ curl -H "Authorization: Bearer <jwt>" http://localhost:8000/api/alerts
 | `GET` | `/api/settings/edition` | Active edition — `{"edition": "basic" \| "pro"}` |
 | `PUT` | `/api/settings/edition` | Switch edition (admin) — body `{"edition": "pro"}` |
 | `POST` | `/api/pro/traceroute` | **Pro.** Traceroute to a public IP with per-hop rDNS, ASN and geolocation (body: `{"target": "1.2.3.4"}`; 422 for private/invalid IPs, 502 if traceroute fails) |
+| `POST` | `/api/pro/whois` | **Pro.** Whois for a public IP: organization, network, country and abuse contact plus the raw reply (body: `{"target": "1.2.3.4"}`; 422 for private/invalid IPs, 502 if the lookup fails). Needs outbound TCP 43 |
 | `GET` | `/api/pro/geoip` | **Pro.** GeoIP database status (`available`, last update dates, `updating`, `last_error`) |
 | `POST` | `/api/pro/geoip/update` | **Pro.** Force a GeoIP database re-download (admin) |
 | `WS` | `/ws/alerts?token=<jwt>` | Live alert feed (subscribes to `alerts:enriched` Redis channel) |

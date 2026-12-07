@@ -1,4 +1,4 @@
-import type { Alert, AlertEnrichment, BlockedDomain, Digest, Edition, GeoIpStatus, TracerouteResult, FritzBlockedDevice, FritzStatus, GotifySettings, HaSettings, Incident, IncidentDetail, LlmSettings, LlmStatus, PiholeSettings, RuleCategory, Severity, Stats, SystemStatus, TuningSuggestion, User } from "./types";
+import type { Alert, AlertEnrichment, BlockedDomain, Digest, Edition, GeoIpStatus, TracerouteResult, WhoisResult, FritzBlockedDevice, FritzStatus, GotifySettings, HaSettings, Incident, IncidentDetail, LlmSettings, LlmStatus, PiholeSettings, RuleCategory, Severity, Stats, SystemStatus, TuningSuggestion, User } from "./types";
 
 const TOKEN_KEY = "raid_guard_token";
 
@@ -158,6 +158,15 @@ export async function runTraceroute(target: string): Promise<TracerouteResult> {
     body: JSON.stringify({ target }),
   });
   return res.json() as Promise<TracerouteResult>;
+}
+
+export async function runWhois(target: string): Promise<WhoisResult> {
+  const res = await authFetch("/api/pro/whois", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target }),
+  });
+  return res.json() as Promise<WhoisResult>;
 }
 
 export async function fetchGeoIpStatus(): Promise<GeoIpStatus> {

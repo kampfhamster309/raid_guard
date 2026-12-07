@@ -16,6 +16,9 @@ vi.mock("../api", () => ({
 vi.mock("../components/TracerouteModal", () => ({
   default: ({ target }: { target: string }) => <div data-testid="trace-modal">tracing {target}</div>,
 }));
+vi.mock("../components/WhoisModal", () => ({
+  default: ({ target }: { target: string }) => <div data-testid="whois-modal">whois {target}</div>,
+}));
 
 const ALERT: Alert = {
   id: "a1b2c3d4-0000-0000-0000-000000000042",
@@ -201,7 +204,7 @@ describe("AlertDrawer — pro traceroute", () => {
 
   it("hides the trace section in the basic edition", () => {
     renderWith("basic");
-    expect(screen.queryByText("Trace Route")).not.toBeInTheDocument();
+    expect(screen.queryByText("External Host")).not.toBeInTheDocument();
   });
 
   it("offers a trace only for public IPs and opens the modal", async () => {
@@ -212,8 +215,15 @@ describe("AlertDrawer — pro traceroute", () => {
     expect(await screen.findByTestId("trace-modal")).toHaveTextContent("tracing 8.8.8.8");
   });
 
+  it("offers whois for public IPs and opens the modal", async () => {
+    renderWith("pro");
+    expect(screen.queryByRole("button", { name: "Whois 10.0.0.1" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Whois 8.8.8.8" }));
+    expect(await screen.findByTestId("whois-modal")).toHaveTextContent("whois 8.8.8.8");
+  });
+
   it("hides the section when both IPs are private", () => {
     renderWith("pro", { ...ALERT, dst_ip: "192.168.178.1" });
-    expect(screen.queryByText("Trace Route")).not.toBeInTheDocument();
+    expect(screen.queryByText("External Host")).not.toBeInTheDocument();
   });
 });

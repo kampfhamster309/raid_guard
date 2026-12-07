@@ -256,3 +256,13 @@ export interface GeoIpStatus {
   updating: boolean;
   last_error: string | null;
 }
+
+export interface WhoisResult {
+  target: string;
+  network: string | null;
+  name: string | null;
+  org: string | null;
+  country: string | null;
+  abuse: string | null;
+  raw: string;
+}

@@ -255,3 +255,73 @@ def test_lookup_parses_dbip_records(tmp_path, monkeypatch):
     assert geo == {"lat": 37.4, "lon": -122.1, "city": "Mountain View", "region": "California",
                    "country": "United States", "country_code": "US"}
     assert as_ == {"number": 15169, "org": "Google LLC"}
+
+
+# ── Whois ─────────────────────────────────────────────────────────────────────
+
+from app import whois  # noqa: E402
+
+_RIPE = """% Abuse contact for '193.0.0.0 - 193.0.7.255' is 'abuse@ripe.net'
+
+inetnum:        193.0.0.0 - 193.0.7.255
+netname:        RIPE-NCC
+descr:          RIPE Network Coordination Centre
+country:        NL
+"""
+
+_ARIN = """NetRange:       8.0.0.0 - 8.127.255.255
+CIDR:           8.0.0.0/9
+NetName:        LVLT-ORG-8-8
+OrgName:        Level 3 Parent, LLC
+
+NetRange:       8.8.8.0 - 8.8.8.255
+CIDR:           8.8.8.0/24
+NetName:        GOGL
+OrgName:        Google LLC
+Country:        US
+OrgAbuseEmail:  network-abuse@google.com
+"""
+
+
+def test_parse_whois_ripe():
+    assert whois.parse_whois(_RIPE) == {
+        "network": "193.0.0.0 - 193.0.7.255", "name": "RIPE-NCC",
+        "org": "RIPE Network Coordination Centre", "country": "NL", "abuse": "abuse@ripe.net",
+    }
+
+
+def test_parse_whois_arin_takes_most_specific_network():
+    s = whois.parse_whois(_ARIN)
+    assert (s["network"], s["name"], s["org"]) == ("8.8.8.0 - 8.8.8.255", "GOGL", "Google LLC")
+    assert s["abuse"] == "network-abuse@google.com"
+
+
+def test_whois_endpoint(authed_client):
+    client, conn = authed_client
+    conn.fetchrow = AsyncMock(return_value={"value": "pro"})
+    with patch.object(whois.asyncio, "create_subprocess_exec", AsyncMock(return_value=MagicMock(
+        communicate=AsyncMock(return_value=(_ARIN.encode(), b"")), returncode=0,
+    ))) as run:
+        resp = client.post("/api/pro/whois", json={"target": "8.8.8.8"})
+    assert resp.status_code == 200
+    assert resp.json()["org"] == "Google LLC" and "NetRange" in resp.json()["raw"]
+    assert run.await_args.args == ("whois", "8.8.8.8")
+
+
+def test_whois_endpoint_rejects_private_and_basic(authed_client):
+    client, conn = authed_client
+    conn.fetchrow = AsyncMock(return_value={"value": "pro"})
+    assert client.post("/api/pro/whois", json={"target": "10.0.0.1"}).status_code == 422
+    conn.fetchrow = AsyncMock(return_value={"value": "basic"})
+    assert client.post("/api/pro/whois", json={"target": "8.8.8.8"}).status_code == 403
+
+
+def test_whois_endpoint_empty_reply_is_502(authed_client):
+    client, conn = authed_client
+    conn.fetchrow = AsyncMock(return_value={"value": "pro"})
+    with patch.object(whois.asyncio, "create_subprocess_exec", AsyncMock(return_value=MagicMock(
+        communicate=AsyncMock(return_value=(b"", b"connect: Network is unreachable")), returncode=1,
+    ))):
+        resp = client.post("/api/pro/whois", json={"target": "8.8.8.8"})
+    assert resp.status_code == 502
+    assert "unreachable" in resp.json()["detail"]

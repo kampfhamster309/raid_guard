@@ -6,6 +6,7 @@ import { isPublicIp } from "../lib/ip";
 import { blockDomain, blockFritzDevice, fetchFritzStatus, fetchLlmSettings, fetchPiholeSettings, reEnrichAlert } from "../api";
 
 const TracerouteModal = lazy(() => import("./TracerouteModal"));
+const WhoisModal = lazy(() => import("./WhoisModal"));
 
 interface Props {
   alert: Alert | null;
@@ -38,6 +39,7 @@ function extractDomain(rawJson: Record<string, unknown> | null): string {
 export function AlertDrawer({ alert, onClose }: Props) {
   const { edition } = useEdition();
   const [traceTarget, setTraceTarget] = useState<string | null>(null);
+  const [whoisTarget, setWhoisTarget] = useState<string | null>(null);
   const [piholeConfigured, setPiholeConfigured] = useState(false);
   const [blockInput, setBlockInput] = useState("");
   const [blocking, setBlocking] = useState(false);
@@ -76,6 +78,7 @@ export function AlertDrawer({ alert, onClose }: Props) {
     setQuarantineStatus("idle");
     setQuarantineMessage(null);
     setTraceTarget(null);
+    setWhoisTarget(null);
 
     fetchPiholeSettings()
       .then((s) => setPiholeConfigured(s.configured && s.enabled))
@@ -235,16 +238,16 @@ export function AlertDrawer({ alert, onClose }: Props) {
             </section>
           ) : null}
 
-          {/* Pro: visual traceroute */}
+          {/* Pro: visual traceroute + whois */}
           {edition === "pro" && traceableIps.length > 0 && (
             <section>
               <h2 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2 flex items-center gap-2">
-                Trace Route
+                External Host
                 <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 normal-case tracking-normal">Pro</span>
               </h2>
               <div className="bg-slate-800 rounded p-3 space-y-2">
                 <p className="text-xs text-slate-400">
-                  Trace the network path from this server to an external host and show each hop on a map.
+                  Look up who owns an external host, or trace the network path to it and show each hop on a map.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {traceableIps.map((ip) => (
@@ -254,6 +257,15 @@ export function AlertDrawer({ alert, onClose }: Props) {
                       className="px-3 py-1.5 text-xs font-medium rounded bg-indigo-700 hover:bg-indigo-600 transition-colors text-white font-mono"
                     >
                       Trace {ip}
+                    </button>
+                  ))}
+                  {traceableIps.map((ip) => (
+                    <button
+                      key={`whois-${ip}`}
+                      onClick={() => setWhoisTarget(ip)}
+                      className="px-3 py-1.5 text-xs font-medium rounded bg-slate-700 hover:bg-slate-600 transition-colors text-slate-200 font-mono"
+                    >
+                      Whois {ip}
                     </button>
                   ))}
                 </div>
@@ -352,6 +364,11 @@ export function AlertDrawer({ alert, onClose }: Props) {
       {traceTarget && (
         <Suspense fallback={null}>
           <TracerouteModal target={traceTarget} onClose={() => setTraceTarget(null)} />
+        </Suspense>
+      )}
+      {whoisTarget && (
+        <Suspense fallback={null}>
+          <WhoisModal target={whoisTarget} onClose={() => setWhoisTarget(null)} />
         </Suspense>
       )}
     </>
