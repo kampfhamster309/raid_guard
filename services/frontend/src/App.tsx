@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { clearToken, fetchAlert, fetchCurrentUser, fetchEdition, getToken } from "./api";
 import { EditionContext } from "./edition";
+import { applyTheme } from "./theme";
 import { LoginPage } from "./components/LoginPage";
 import { Header } from "./components/Header";
 import { FilterBar } from "./components/FilterBar";
@@ -40,7 +41,7 @@ function NavTabs({ page, onChange }: { page: Page; onChange: (p: Page) => void }
     }`;
 
   return (
-    <nav className="no-scrollbar flex overflow-x-auto border-b border-slate-700 bg-slate-800 px-2 sm:px-4">
+    <nav className="rg-nav no-scrollbar flex overflow-x-auto border-b border-slate-700 bg-slate-800 px-2 sm:px-4">
       <div className="flex">
         {IDS_TABS.map((tab) => (
           <button key={tab.id} onClick={() => onChange(tab.id)} aria-current={page === tab.id ? "page" : undefined} className={tabClass(tab.id)}>
@@ -152,6 +153,8 @@ export default function App() {
   const [authed, setAuthed] = useState(() => getToken() !== null);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [edition, setEdition] = useState<Edition>("basic");
+
+  useEffect(() => applyTheme(authed ? edition : "basic"), [authed, edition]);
 
   useEffect(() => {
     if (!authed) return;

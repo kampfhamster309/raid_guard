@@ -23,7 +23,7 @@ interface Props {
 export function Header({ wsStatus, onRefresh, onLogout, currentUser }: Props) {
   const { edition } = useEdition();
   return (
-    <header className="flex items-center justify-between gap-2 px-3 sm:px-4 py-3 bg-slate-900 border-b border-slate-700">
+    <header className="rg-header flex items-center justify-between gap-2 px-3 sm:px-4 py-3 bg-slate-900 border-b border-slate-700">
       <div className="flex min-w-0 items-center gap-2 sm:gap-3">
         <span className="font-bold text-white tracking-tight text-lg">
           raid_guard

@@ -2,6 +2,32 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Tailwind's own slate/indigo values; the LCARS theme below overrides them. */
+:root {
+  --slate-50: 248 250 252;
+  --slate-100: 241 245 249;
+  --slate-200: 226 232 240;
+  --slate-300: 203 213 225;
+  --slate-400: 148 163 184;
+  --slate-500: 100 116 139;
+  --slate-600: 71 85 105;
+  --slate-700: 51 65 85;
+  --slate-800: 30 41 59;
+  --slate-900: 15 23 42;
+  --slate-950: 2 6 23;
+  --indigo-50: 238 242 255;
+  --indigo-100: 224 231 255;
+  --indigo-200: 199 210 254;
+  --indigo-300: 165 180 252;
+  --indigo-400: 129 140 248;
+  --indigo-500: 99 102 241;
+  --indigo-600: 79 70 229;
+  --indigo-700: 67 56 202;
+  --indigo-800: 55 48 163;
+  --indigo-900: 49 46 129;
+  --indigo-950: 30 27 75;
+}
+
 html, body, #root {
   height: 100%;
 }
@@ -21,4 +47,109 @@ html, body, #root {
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* ── Pro easter egg: LCARS-style theme (html[data-theme="lcars"], see src/theme.ts) ── */
+html[data-theme="lcars"] {
+  --slate-50: 255 255 255;
+  --slate-100: 255 229 204;
+  --slate-200: 255 214 170;
+  --slate-300: 255 204 153;
+  --slate-400: 204 153 204;
+  --slate-500: 153 153 204;
+  --slate-600: 120 100 150;
+  --slate-700: 64 50 82;
+  --slate-800: 14 12 22;
+  --slate-900: 0 0 0;
+  --slate-950: 0 0 0;
+  --indigo-100: 255 229 204;
+  --indigo-200: 255 204 153;
+  --indigo-300: 255 187 102;
+  --indigo-400: 255 170 51;
+  --indigo-500: 255 153 0;
+  --indigo-600: 255 153 0;
+  --indigo-700: 230 136 0;
+  --indigo-800: 180 100 0;
+  --indigo-900: 120 70 0;
+  --indigo-950: 80 45 0;
+}
+html[data-theme="lcars"] body {
+  font-family: "Antonio", "Arial Narrow", sans-serif;
+  letter-spacing: 0.02em;
+  background: #000;
+}
+html[data-theme="lcars"] :is(h1, h2, h3, th, button, label) {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+html[data-theme="lcars"] button {
+  border-radius: 9999px;
+}
+/* LCARS pills carry black text on their colored fill. */
+html[data-theme="lcars"] :is(.bg-indigo-500, .bg-indigo-600, .bg-indigo-700) {
+  color: #000;
+}
+html[data-theme="lcars"] .rounded-lg {
+  border-radius: 1.25rem;
+}
+
+/* Header: lavender elbow on the left, orange bar along the bottom. */
+html[data-theme="lcars"] .rg-header {
+  position: relative;
+  border-bottom: 0;
+  padding-left: 5rem;
+  padding-bottom: 1.25rem;
+}
+html[data-theme="lcars"] .rg-header::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.5rem;
+  bottom: 0;
+  width: 4rem;
+  background: #cc99cc;
+  border-top-left-radius: 2rem;
+}
+html[data-theme="lcars"] .rg-header::after {
+  content: "";
+  position: absolute;
+  left: 4rem;
+  right: 0.5rem;
+  bottom: 0;
+  height: 0.6rem;
+  background: linear-gradient(to right, #cc99cc 0 2rem, #000 2rem 2.4rem, #ff9900 2.4rem);
+  border-radius: 0 9999px 9999px 0;
+}
+@media (min-width: 640px) {
+  html[data-theme="lcars"] .rg-header { padding-left: 9rem; }
+  html[data-theme="lcars"] .rg-header::before { width: 8rem; border-top-left-radius: 3rem; }
+  html[data-theme="lcars"] .rg-header::after { left: 8rem; }
+}
+
+/* Nav tabs become a row of pills. */
+html[data-theme="lcars"] .rg-nav {
+  background: #000;
+  border: 0;
+  gap: 0.35rem;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+html[data-theme="lcars"] .rg-nav > div {
+  gap: 0.35rem;
+  border: 0;
+}
+html[data-theme="lcars"] .rg-nav button {
+  border: 0;
+  padding: 0.35rem 1rem;
+  background: #9999cc;
+  color: #000;
+}
+html[data-theme="lcars"] .rg-nav > div:last-child button {
+  background: #ffcc99;
+}
+html[data-theme="lcars"] .rg-nav button:hover {
+  background: #cc99cc;
+}
+html[data-theme="lcars"] .rg-nav button[aria-current="page"] {
+  background: #ff9900;
 }

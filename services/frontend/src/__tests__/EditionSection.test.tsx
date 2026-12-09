@@ -42,7 +42,7 @@ describe("EditionSection", () => {
     await waitFor(() => expect(screen.getByRole("radio", { name: "Pro" })).toHaveAttribute("aria-checked", "true"));
     expect(api.updateEdition).toHaveBeenCalledWith("pro");
     expect(await screen.findByText(/DB-IP Lite, offline/)).toBeInTheDocument();
-    expect(screen.getByText("Active")).toBeInTheDocument();
+    expect(screen.getAllByText("Active")).toHaveLength(2);
   });
 
   it("is read-only for viewers", () => {
@@ -67,5 +67,39 @@ describe("EditionSection", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Pro" }));
     expect(await screen.findByText("PUT failed: 403")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Basic" })).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+describe("LCARS theme", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    document.documentElement.dataset.theme = "";
+    vi.mocked(api.fetchGeoIpStatus).mockReset().mockResolvedValue(GEO_OK);
+  });
+
+  it("is offered only in pro and toggles the theme for this browser", () => {
+    const { unmount } = render(<Harness initial="basic" isAdmin={false} />);
+    expect(screen.queryByRole("switch", { name: "LCARS interface" })).not.toBeInTheDocument();
+    unmount();
+
+    render(<Harness initial="pro" isAdmin={false} />);
+    const toggle = screen.getByRole("switch", { name: "LCARS interface" });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(document.documentElement.dataset.theme).toBe("lcars");
+    expect(localStorage.getItem("rg-lcars")).toBe("1");
+
+    fireEvent.click(toggle);
+    expect(document.documentElement.dataset.theme).toBe("");
+    expect(localStorage.getItem("rg-lcars")).toBeNull();
+  });
+
+  it("applyTheme keeps LCARS off outside pro", async () => {
+    const { applyTheme } = await import("../theme");
+    localStorage.setItem("rg-lcars", "1");
+    applyTheme("basic");
+    expect(document.documentElement.dataset.theme).toBe("");
+    applyTheme("pro");
+    expect(document.documentElement.dataset.theme).toBe("lcars");
   });
 });

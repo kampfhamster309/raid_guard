@@ -1,12 +1,17 @@
 import { useEffect, useState } from "react";
 import { fetchGeoIpStatus, requestGeoIpUpdate, updateEdition } from "../api";
 import { useEdition } from "../edition";
+import { lcarsEnabled, setLcars } from "../theme";
 import type { Edition, GeoIpStatus } from "../types";
 
 const PRO_FEATURES = [
   {
     name: "Visual traceroute",
     description: "Trace the path to any external IP from an alert and see every hop on a map, with ASN and location.",
+  },
+  {
+    name: "Whois",
+    description: "Look up who owns any external IP from an alert, including the network's abuse contact.",
   },
 ];
 
@@ -16,6 +21,11 @@ function formatDate(iso: string | null): string {
 
 export function EditionSection({ isAdmin }: { isAdmin: boolean }) {
   const { edition, setEdition } = useEdition();
+  const [lcars, setLcarsState] = useState(lcarsEnabled);
+  const toggleLcars = () => {
+    setLcars(!lcars, edition);
+    setLcarsState(!lcars);
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [geoip, setGeoip] = useState<GeoIpStatus | null>(null);
@@ -149,6 +159,30 @@ export function EditionSection({ isAdmin }: { isAdmin: boolean }) {
                 {geoip?.updating ? "Updating…" : "Update now"}
               </button>
             )}
+          </div>
+        )}
+
+        {edition === "pro" && (
+          <div className="px-4 py-3 flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-slate-200">LCARS interface</p>
+              <p className="text-xs text-slate-400 mt-0.5">Starship-console look for this browser. Engage.</p>
+            </div>
+            <button
+              role="switch"
+              aria-checked={lcars}
+              aria-label="LCARS interface"
+              onClick={toggleLcars}
+              className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors ${
+                lcars ? "bg-amber-500" : "bg-slate-600"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  lcars ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
           </div>
         )}
       </div>
